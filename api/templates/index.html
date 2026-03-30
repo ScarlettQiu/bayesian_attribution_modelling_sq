@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bayesian Attribution</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
+  <style>
+    :root {
+      --brand:   #534AB7;
+      --brand-lt:#F5F4FF;
+      --sidebar-w: 270px;
+    }
+    body { background:#f8f9fb; font-family:"Inter",system-ui,sans-serif; }
+
+    /* ── layout ── */
+    .layout { display:flex; min-height:100vh; }
+
+    .sidebar {
+      width: var(--sidebar-w);
+      min-width: var(--sidebar-w);
+      background:#fff;
+      border-right:1px solid #e5e7eb;
+      padding:1.5rem 1rem;
+      position:sticky; top:0; height:100vh; overflow-y:auto;
+    }
+    .sidebar h6 { font-size:.7rem; text-transform:uppercase; letter-spacing:.08em;
+                  color:#9ca3af; font-weight:600; margin-top:1.25rem; margin-bottom:.5rem; }
+    .sidebar .form-label { font-size:.83rem; }
+    .sidebar .form-control, .sidebar .form-select { font-size:.83rem; }
+
+    .main { flex:1; padding:1.5rem 2rem; overflow-x:hidden; }
+
+    /* ── header ── */
+    .page-header { margin-bottom:1.5rem; }
+    .page-header h1 { font-size:1.4rem; font-weight:700; color:#111; margin:0; }
+    .page-header small { color:#6b7280; font-size:.82rem; }
+
+    /* ── metric cards ── */
+    .metric-card {
+      background:#fff; border:1px solid #e5e7eb; border-radius:.75rem;
+      padding:.85rem 1rem; text-align:center;
+    }
+    .metric-card .val { font-size:1.35rem; font-weight:700; color:#111; }
+    .metric-card .lbl { font-size:.72rem; color:#6b7280; margin-top:.1rem; }
+
+    /* ── tabs ── */
+    .nav-tabs .nav-link { font-size:.85rem; color:#374151; border:none;
+                          padding:.45rem .9rem; border-radius:.5rem .5rem 0 0; }
+    .nav-tabs .nav-link.active { color:var(--brand); background:var(--brand-lt);
+                                  border-bottom:2px solid var(--brand); font-weight:600; }
+    .nav-tabs { border-bottom:2px solid #e5e7eb; }
+
+    /* ── run button ── */
+    .btn-run { background:var(--brand); color:#fff; width:100%;
+               border-radius:.6rem; font-size:.85rem; padding:.55rem; font-weight:600;
+               border:none; margin-top:.75rem; transition:opacity .15s; }
+    .btn-run:hover { opacity:.88; color:#fff; }
+    .btn-run:disabled { opacity:.5; }
+
+    /* ── section title ── */
+    .sec-title { font-size:.92rem; font-weight:600; color:#111;
+                 margin-top:1.25rem; margin-bottom:.4rem; }
+
+    /* ── table ── */
+    .tbl { font-size:.78rem; }
+    .tbl th { background:var(--brand-lt); color:var(--brand); font-weight:600; }
+    .badge-strong  { background:#d4edda; color:#155724; }
+    .badge-medium  { background:#fff3cd; color:#856404; }
+    .badge-weak    { background:#fde9d9; color:#7c3d12; }
+    .badge-useless { background:#f8d7da; color:#721c24; }
+
+    /* ── loading overlay ── */
+    #loading {
+      position:fixed; inset:0; background:rgba(255,255,255,.8);
+      display:none; align-items:center; justify-content:center;
+      flex-direction:column; z-index:999;
+    }
+    #loading.show { display:flex; }
+    .spinner-ring {
+      width:48px; height:48px; border:4px solid #e5e7eb;
+      border-top-color:var(--brand); border-radius:50%;
+      animation:spin .7s linear infinite;
+    }
+    @keyframes spin { to { transform:rotate(360deg); } }
+
+    /* ── journey explorer chips ── */
+    .ch-chip {
+      display:inline-block; padding:.2rem .6rem; margin:.2rem;
+      border-radius:99px; background:#e8e3ff; color:var(--brand);
+      font-size:.78rem; cursor:pointer; user-select:none;
+      border:1px solid transparent; transition:background .12s;
+    }
+    .ch-chip.selected { background:var(--brand); color:#fff; }
+    #journey-seq { min-height:36px; padding:.25rem; border:1px solid #d1d5db;
+                   border-radius:.5rem; margin-top:.4rem; }
+    #journey-seq .seq-item {
+      display:inline-flex; align-items:center; gap:.3rem;
+      background:#534AB7; color:#fff; border-radius:99px;
+      padding:.15rem .55rem; font-size:.75rem; margin:.15rem;
+    }
+    #journey-seq .seq-item .rm { cursor:pointer; font-size:.7rem; opacity:.7; }
+    #journey-seq .seq-item .rm:hover { opacity:1; }
+
+    /* ── delta bar inline ── */
+    .delta-pos { color:#1D9E75; font-weight:600; }
+    .delta-neg { color:#E24B4A; font-weight:600; }
+
+    /* ── empty state ── */
+    #empty-state { text-align:center; color:#9ca3af; padding:4rem 0; }
+    #empty-state svg { opacity:.3; margin-bottom:1rem; }
+
+    /* ── download bar ── */
+    .dl-btn { font-size:.78rem; padding:.3rem .8rem; border-radius:.5rem; }
+  </style>
+</head>
+<body>
+
+<div id="loading">
+  <div class="spinner-ring"></div>
+  <p class="mt-3 text-muted" style="font-size:.85rem">Running Bayesian model…</p>
+</div>
+
+<div class="layout">
+
+  <!-- ══════════════════════════════ SIDEBAR ══════════════════════════════ -->
+  <aside class="sidebar">
+    <div style="font-weight:700;font-size:1rem;color:var(--brand)">📊 Bayesian Attribution</div>
+
+    <h6>Data source</h6>
+    <div class="d-flex gap-2 mb-2">
+      <div class="form-check">
+        <input class="form-check-input" type="radio" name="src" id="src-synth" value="synthetic" checked />
+        <label class="form-check-label form-label" for="src-synth">Synthetic</label>
+      </div>
+      <div class="form-check">
+        <input class="form-check-input" type="radio" name="src" id="src-csv" value="csv" />
+        <label class="form-check-label form-label" for="src-csv">Upload CSV</label>
+      </div>
+    </div>
+
+    <div id="synth-opts">
+      <label class="form-label">Synthetic users: <strong id="n-users-lbl">500</strong></label>
+      <input type="range" class="form-range" id="n-users" min="200" max="3000" step="100" value="500"
+             oninput="document.getElementById('n-users-lbl').textContent=this.value" />
+    </div>
+
+    <div id="csv-opts" class="d-none">
+      <input type="file" class="form-control form-control-sm" id="csv-file" accept=".csv" />
+      <div class="form-text">GA4 event-level CSV export</div>
+    </div>
+
+    <h6>Model config</h6>
+    <label class="form-label">
+      Prior conversion rate: <strong id="prior-lbl">{{ default_prior }}%</strong>
+    </label>
+    <input type="range" class="form-range" id="prior-slider"
+           min="0.1" max="20" step="0.1" value="{{ default_prior }}"
+           oninput="document.getElementById('prior-lbl').textContent=parseFloat(this.value).toFixed(1)+'%'" />
+
+    <h6>Monthly budget ($)</h6>
+    {% for ch, amt in default_budget.items() %}
+    <div class="d-flex align-items-center gap-1 mb-1">
+      <label class="form-label mb-0" style="flex:1;font-size:.78rem">{{ ch }}</label>
+      <input type="number" class="form-control form-control-sm budget-input"
+             data-channel="{{ ch }}" value="{{ amt }}" min="0" step="500"
+             style="width:90px" />
+    </div>
+    {% endfor %}
+
+    <button class="btn btn-run" id="run-btn" onclick="runModel()">Run model</button>
+  </aside>
+
+  <!-- ══════════════════════════════ MAIN ══════════════════════════════ -->
+  <main class="main">
+
+    <div class="page-header">
+      <h1>Bayesian Multi-Touch Attribution</h1>
+      <small>GA4 channel attribution · Bayesian vs traditional models · ROI simulation</small>
+    </div>
+
+    <!-- metric row -->
+    <div class="row g-2 mb-3" id="metrics-row" style="display:none!important">
+      <div class="col"><div class="metric-card"><div class="val" id="m-users">—</div><div class="lbl">Users (≥2 touches)</div></div></div>
+      <div class="col"><div class="metric-card"><div class="val" id="m-conv">—</div><div class="lbl">Converters</div></div></div>
+      <div class="col"><div class="metric-card"><div class="val" id="m-rate">—</div><div class="lbl">Conversion rate</div></div></div>
+      <div class="col"><div class="metric-card"><div class="val" id="m-touches">—</div><div class="lbl">Touchpoints</div></div></div>
+      <div class="col"><div class="metric-card"><div class="val" id="m-avg">—</div><div class="lbl">Avg touches / user</div></div></div>
+    </div>
+
+    <!-- tabs -->
+    <ul class="nav nav-tabs mb-3" id="main-tabs">
+      <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-overview">Overview</button></li>
+      <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-attr">Attribution models</button></li>
+      <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-ch">Channel analysis</button></li>
+      <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-roi">ROI simulation</button></li>
+    </ul>
+
+    <div class="tab-content">
+
+      <!-- ── TAB 1: Overview ── -->
+      <div class="tab-pane fade show active" id="tab-overview">
+        <div id="empty-state">
+          <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" fill="none" viewBox="0 0 24 24" stroke="#534AB7"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+          <p>Configure the model in the sidebar and click <strong>Run model</strong></p>
+        </div>
+        <div id="overview-content" class="d-none">
+          <div class="row g-3">
+            <div class="col-md-6">
+              <div class="sec-title">Channel mix — all touchpoints</div>
+              <div id="chart-donut"></div>
+            </div>
+            <div class="col-md-6">
+              <div class="sec-title">Journey length distribution</div>
+              <div id="chart-jlen"></div>
+            </div>
+          </div>
+          <div class="sec-title mt-2">Conversion rate by channel</div>
+          <div id="chart-cvch"></div>
+        </div>
+      </div>
+
+      <!-- ── TAB 2: Attribution ── -->
+      <div class="tab-pane fade" id="tab-attr">
+        <div id="attr-content" class="d-none">
+          <div class="sec-title">Attribution credit (%) by model and channel</div>
+          <div id="chart-attr"></div>
+          <hr />
+          <div class="sec-title">Bayesian vs Last-Click delta (percentage points)</div>
+          <div id="chart-delta"></div>
+          <details class="mt-3">
+            <summary style="cursor:pointer;font-size:.83rem;color:var(--brand)">Full attribution table</summary>
+            <div id="tbl-attr" class="mt-2"></div>
+          </details>
+        </div>
+      </div>
+
+      <!-- ── TAB 3: Channel analysis ── -->
+      <div class="tab-pane fade" id="tab-ch">
+        <div id="ch-content" class="d-none">
+          <div class="sec-title">Likelihood ratios and information value</div>
+          <div class="row g-3">
+            <div class="col-md-7"><div id="chart-lr"></div></div>
+            <div class="col-md-5"><div id="chart-scatter"></div></div>
+          </div>
+          <hr />
+          <div class="sec-title">Weight of Evidence</div>
+          <div id="chart-woe"></div>
+          <div class="sec-title">Information Value summary</div>
+          <div id="tbl-iv"></div>
+          <hr />
+          <div class="sec-title">Journey posterior explorer</div>
+          <p class="text-muted" style="font-size:.8rem">Click channels to build a journey sequence. The chart shows how P(convert) evolves at each step.</p>
+          <div id="channel-chips"></div>
+          <div id="journey-seq" class="mt-2"></div>
+          <button class="btn btn-sm btn-outline-secondary mt-1" onclick="clearJourney()" style="font-size:.76rem">Clear</button>
+          <div id="chart-journey" class="mt-2"></div>
+        </div>
+      </div>
+
+      <!-- ── TAB 4: ROI ── -->
+      <div class="tab-pane fade" id="tab-roi">
+        <div id="roi-content" class="d-none">
+          <div class="row g-2 mb-3">
+            <div class="col-3"><div class="metric-card"><div class="val" id="r-budget">—</div><div class="lbl">Total budget</div></div></div>
+            <div class="col-3"><div class="metric-card"><div class="val" id="r-bconv">—</div><div class="lbl">Bayesian conv/mo</div></div></div>
+            <div class="col-3"><div class="metric-card"><div class="val" id="r-lconv">—</div><div class="lbl">Last-click conv/mo</div></div></div>
+            <div class="col-3"><div class="metric-card"><div class="val" id="r-delta" style="color:var(--brand)">—</div><div class="lbl">Uplift (Bayes vs LC)</div></div></div>
+          </div>
+          <div class="row g-3">
+            <div class="col-md-6">
+              <div class="sec-title">Projected conversions by channel</div>
+              <div id="chart-roi"></div>
+            </div>
+            <div class="col-md-6">
+              <div class="sec-title">Bayesian uplift over last-click</div>
+              <div id="chart-uplift"></div>
+            </div>
+          </div>
+          <div class="sec-title mt-2">Budget allocation table</div>
+          <div id="tbl-roi"></div>
+          <div class="sec-title mt-3">Download results</div>
+          <div class="d-flex gap-2 flex-wrap">
+            <button class="btn btn-outline-secondary dl-btn" onclick="download('attribution')">Channel attribution report</button>
+            <button class="btn btn-outline-secondary dl-btn" onclick="download('lr')">Likelihood ratios</button>
+            <button class="btn btn-outline-secondary dl-btn" onclick="download('journey')">Journey-level credits</button>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /tab-content -->
+  </main>
+</div><!-- /layout -->
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+  // ── state ────────────────────────────────────────────────
+  let state = null;          // full API response
+  let journeySeq = [];       // current journey builder sequence
+  const plotCfg  = { responsive: true, displayModeBar: false };
+
+  // ── helpers ──────────────────────────────────────────────
+  function show(id)  { document.getElementById(id).classList.remove('d-none'); }
+  function hide(id)  { document.getElementById(id).classList.add('d-none'); }
+  function setLoading(on) {
+    document.getElementById('loading').classList.toggle('show', on);
+    document.getElementById('run-btn').disabled = on;
+  }
+
+  function renderChart(id, fig) {
+    const layout = { ...fig.layout, paper_bgcolor:'rgba(0,0,0,0)', plot_bgcolor:'rgba(0,0,0,0)', font:{family:'Inter,system-ui,sans-serif',size:11} };
+    Plotly.react(id, fig.data, layout, plotCfg);
+  }
+
+  function fmt(n) { return typeof n==='number' ? n.toLocaleString() : n; }
+
+  function renderAttrTable(rows) {
+    const keys = Object.keys(rows[0]).filter(k => k !== 'channel');
+    let h = '<table class="table table-sm tbl"><thead><tr><th>Channel</th>';
+    keys.forEach(k => { h += `<th>${k.replace(/_pct$/,'').replace(/_/g,' ')}</th>`; });
+    h += '</tr></thead><tbody>';
+    rows.forEach(r => {
+      h += `<tr><td>${r.channel}</td>`;
+      keys.forEach(k => { h += `<td>${parseFloat(r[k]).toFixed(1)}%</td>`; });
+      h += '</tr>';
+    });
+    h += '</tbody></table>';
+    document.getElementById('tbl-attr').innerHTML = h;
+  }
+
+  function renderIVTable(rows) {
+    const bandClass = { Strong:'badge-strong', Medium:'badge-medium', Weak:'badge-weak', Useless:'badge-useless' };
+    let h = '<table class="table table-sm tbl"><thead><tr><th>Channel</th><th>LR</th><th>WoE</th><th>IV</th><th>Strength</th></tr></thead><tbody>';
+    rows.forEach(r => {
+      const bc = bandClass[r.iv_band] || '';
+      h += `<tr><td>${r.channel}</td><td>${parseFloat(r.likelihood_ratio).toFixed(3)}</td><td>${parseFloat(r.woe).toFixed(3)}</td><td>${parseFloat(r.iv).toFixed(4)}</td><td><span class="badge ${bc}">${r.iv_band}</span></td></tr>`;
+    });
+    h += '</tbody></table>';
+    document.getElementById('tbl-iv').innerHTML = h;
+  }
+
+  function renderROITable(rows) {
+    let h = '<table class="table table-sm tbl"><thead><tr><th>Channel</th><th>Spend ($)</th><th>Bayesian %</th><th>LastClick %</th><th>Bayes conv</th><th>LC conv</th><th>Delta</th></tr></thead><tbody>';
+    rows.forEach(r => {
+      const d = parseFloat(r.conv_delta);
+      const dcls = d > 0 ? 'delta-pos' : d < 0 ? 'delta-neg' : '';
+      const dsign = d >= 0 ? '+' : '';
+      h += `<tr><td>${r.channel}</td><td>$${parseFloat(r.monthly_spend).toLocaleString()}</td><td>${parseFloat(r.bayesian_credit_pct).toFixed(1)}%</td><td>${parseFloat(r.lastclick_credit_pct).toFixed(1)}%</td><td>${parseFloat(r.bayesian_conv).toFixed(1)}</td><td>${parseFloat(r.lastclick_conv).toFixed(1)}</td><td class="${dcls}">${dsign}${d.toFixed(1)}</td></tr>`;
+    });
+    h += '</tbody></table>';
+    document.getElementById('tbl-roi').innerHTML = h;
+  }
+
+  function buildChannelChips(channels) {
+    const c = document.getElementById('channel-chips');
+    c.innerHTML = '';
+    channels.forEach(ch => {
+      const span = document.createElement('span');
+      span.className = 'ch-chip';
+      span.textContent = ch;
+      span.onclick = () => addToJourney(ch);
+      c.appendChild(span);
+    });
+  }
+
+  // ── journey explorer ─────────────────────────────────────
+  function addToJourney(ch) {
+    journeySeq.push(ch);
+    renderJourneySeq();
+    fetchJourneyChart();
+  }
+
+  function clearJourney() {
+    journeySeq = [];
+    renderJourneySeq();
+    document.getElementById('chart-journey').innerHTML = '';
+  }
+
+  function renderJourneySeq() {
+    const c = document.getElementById('journey-seq');
+    c.innerHTML = '';
+    journeySeq.forEach((ch, i) => {
+      const span = document.createElement('span');
+      span.className = 'seq-item';
+      span.innerHTML = `${ch} <span class="rm" onclick="removeFromJourney(${i})">✕</span>`;
+      c.appendChild(span);
+    });
+  }
+
+  function removeFromJourney(idx) {
+    journeySeq.splice(idx, 1);
+    renderJourneySeq();
+    if (journeySeq.length) fetchJourneyChart();
+    else document.getElementById('chart-journey').innerHTML = '';
+  }
+
+  async function fetchJourneyChart() {
+    if (!state || !journeySeq.length) return;
+    const res = await fetch('/api/journey', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ seq: journeySeq, prior: state.prior_rate, lr_map: state.lr_map }),
+    });
+    const d = await res.json();
+    renderChart('chart-journey', d.chart);
+  }
+
+  // ── download helper ──────────────────────────────────────
+  function download(key) {
+    if (!state) return;
+    const names = { attribution:'channel_attribution_report.csv', lr:'likelihood_ratios.csv', journey:'journey_level_credits.csv' };
+    const blob = new Blob([state.csv[key]], { type:'text/csv' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = names[key];
+    a.click();
+  }
+
+  // ── data source toggle ───────────────────────────────────
+  document.querySelectorAll('input[name="src"]').forEach(r => {
+    r.addEventListener('change', () => {
+      const isCsv = r.value === 'csv';
+      document.getElementById('synth-opts').classList.toggle('d-none', isCsv);
+      document.getElementById('csv-opts').classList.toggle('d-none', !isCsv);
+    });
+  });
+
+  // ── render all charts & tables ───────────────────────────
+  function renderAll(d) {
+    state = d;
+    const m = d.metrics;
+
+    // metric cards
+    document.getElementById('m-users').textContent   = fmt(m.n_users);
+    document.getElementById('m-conv').textContent    = fmt(m.n_conv);
+    document.getElementById('m-rate').textContent    = m.conv_rate + '%';
+    document.getElementById('m-touches').textContent = fmt(m.n_touches);
+    document.getElementById('m-avg').textContent     = m.avg_touches;
+    document.getElementById('metrics-row').style.display = '';
+
+    // roi metrics
+    document.getElementById('r-budget').textContent = '$' + fmt(m.total_budget);
+    document.getElementById('r-bconv').textContent  = m.total_b_conv;
+    document.getElementById('r-lconv').textContent  = m.total_lc_conv;
+    const delta = m.total_delta;
+    document.getElementById('r-delta').textContent  = (delta >= 0 ? '+' : '') + delta;
+    document.getElementById('r-delta').style.color  = delta >= 0 ? '#1D9E75' : '#E24B4A';
+
+    // overview
+    hide('empty-state');
+    show('overview-content');
+    renderChart('chart-donut',  d.charts.donut);
+    renderChart('chart-jlen',   d.charts.jlen);
+    renderChart('chart-cvch',   d.charts.cvch);
+
+    // attribution
+    show('attr-content');
+    renderChart('chart-attr',   d.charts.attr);
+    renderChart('chart-delta',  d.charts.delta);
+    renderAttrTable(d.tables.attr);
+
+    // channel analysis
+    show('ch-content');
+    renderChart('chart-lr',      d.charts.lr);
+    renderChart('chart-scatter', d.charts.scatter);
+    renderChart('chart-woe',     d.charts.woe);
+    renderIVTable(d.tables.iv);
+    buildChannelChips(d.channels);
+    clearJourney();
+
+    // roi
+    show('roi-content');
+    renderChart('chart-roi',    d.charts.roi);
+    renderChart('chart-uplift', d.charts.uplift);
+    renderROITable(d.tables.roi);
+  }
+
+  // ── main run ─────────────────────────────────────────────
+  async function runModel() {
+    setLoading(true);
+    try {
+      const isCsv = document.querySelector('input[name="src"]:checked').value === 'csv';
+      const prior  = parseFloat(document.getElementById('prior-slider').value) / 100;
+      const budget = {};
+      document.querySelectorAll('.budget-input').forEach(el => {
+        budget[el.dataset.channel] = parseInt(el.value) || 0;
+      });
+
+      let res;
+      if (isCsv) {
+        const file = document.getElementById('csv-file').files[0];
+        if (!file) { alert('Please select a CSV file.'); setLoading(false); return; }
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('prior', prior);
+        fd.append('budget', JSON.stringify(budget));
+        res = await fetch('/api/upload', { method: 'POST', body: fd });
+      } else {
+        const nUsers = parseInt(document.getElementById('n-users').value);
+        res = await fetch('/api/run', {
+          method:  'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body:    JSON.stringify({ n_users: nUsers, prior, budget }),
+        });
+      }
+
+      if (!res.ok) throw new Error(await res.text());
+      const d = await res.json();
+      renderAll(d);
+    } catch (err) {
+      alert('Error running model: ' + err.message);
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // auto-run on load with defaults
+  window.addEventListener('DOMContentLoaded', runModel);
+</script>
+</body>
+</html>
